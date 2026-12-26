@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AdviceView } from './components/AdviceView';
+import { ArenaView } from './components/ArenaView';
 import { JournalView } from './components/JournalView';
 import { OverviewView } from './components/OverviewView';
 import { TopBar } from './components/TopBar';
 import { WorkoutView } from './components/WorkoutView';
 import type {
+  ArenaMatchRecord,
   BodyMetricEntry,
   DayId,
+  Exercise,
   ExerciseLog,
   MacroInput,
   PersistedState,
@@ -16,10 +19,15 @@ import type {
 } from './types/training';
 import {
   STORAGE_KEY,
+  addExerciseToSchedule,
   calculateDayProgress,
-  getScheduleForMode,
+  getEffectiveSchedule,
   getTodayVietnameseDayId,
   hydrateState,
+  moveExerciseInSchedule,
+  removeExerciseFromSchedule,
+  resetDayToDefault,
+  updateExerciseInSchedule,
 } from './utils/training';
 
 function loadFromStorage(): PersistedState {
@@ -30,12 +38,31 @@ function loadFromStorage(): PersistedState {
   }
 }
 
+function getInitialArenaRoom(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('arena')?.trim().toUpperCase() ?? '';
+  } catch {
+    return '';
+  }
+}
+
 export default function App() {
+  const initialArenaRoom = useMemo(() => getInitialArenaRoom(), []);
   const [state, setState] = useState<PersistedState>(() => loadFromStorage());
-  const [activeView, setActiveView] = useState<ViewId>('overview');
+  const [activeView, setActiveView] = useState<ViewId>(
+    initialArenaRoom ? 'arena' : 'overview'
+  );
 
   const todayId = useMemo(() => getTodayVietnameseDayId(), []);
-  const days = useMemo(() => getScheduleForMode(state.mode), [state.mode]);
+  const days = useMemo(
+    () => getEffectiveSchedule(state.mode, state.customSchedules),
+    [state.mode, state.customSchedules]
+  );
+
+  const isSelectedDayCustomized = Boolean(
+    state.customSchedules[state.mode]?.[state.selectedDay]
+  );
 
   useEffect(() => {
     try {
@@ -159,6 +186,71 @@ export default function App() {
     }));
   };
 
+  const handleAddExercise = (dayId: DayId, exercise: Exercise) => {
+    setState((prev) => ({
+      ...prev,
+      customSchedules: addExerciseToSchedule(
+        prev.customSchedules,
+        prev.mode,
+        dayId,
+        exercise
+      ),
+    }));
+  };
+
+  const handleRemoveExercise = (dayId: DayId, exerciseId: string) => {
+    setState((prev) => ({
+      ...prev,
+      customSchedules: removeExerciseFromSchedule(
+        prev.customSchedules,
+        prev.mode,
+        dayId,
+        exerciseId
+      ),
+    }));
+  };
+
+  const handleMoveExercise = (
+    dayId: DayId,
+    exerciseId: string,
+    direction: 'up' | 'down'
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      customSchedules: moveExerciseInSchedule(
+        prev.customSchedules,
+        prev.mode,
+        dayId,
+        exerciseId,
+        direction
+      ),
+    }));
+  };
+
+  const handleUpdateExercisePlan = (
+    dayId: DayId,
+    exerciseId: string,
+    patch: Partial<Pick<Exercise, 'sets' | 'reps' | 'restSeconds'>>
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      customSchedules: updateExerciseInSchedule(
+        prev.customSchedules,
+        prev.mode,
+        dayId,
+        exerciseId,
+        patch
+      ),
+    }));
+  };
+
+  const handleResetDayPlan = (dayId: DayId) => {
+    setState((prev) => ({
+      ...prev,
+      customSchedules: resetDayToDefault(prev.customSchedules, prev.mode, dayId),
+    }));
+  };
+
   const handleDeleteSession = (id: string) => {
     setState((prev) => ({
       ...prev,
@@ -192,6 +284,20 @@ export default function App() {
     }));
   };
 
+  const handleRecordArenaMatch = (
+    match: Omit<ArenaMatchRecord, 'id' | 'dateIso'>
+  ) => {
+    const record: ArenaMatchRecord = {
+      id: `arena-${Date.now()}`,
+      dateIso: new Date().toISOString(),
+      ...match,
+    };
+    setState((prev) => ({
+      ...prev,
+      arenaHistory: [record, ...prev.arenaHistory],
+    }));
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F6] text-[#171C19]">
       <TopBar
@@ -220,6 +326,7 @@ export default function App() {
             days={days}
             selectedDayId={state.selectedDay}
             todayId={todayId}
+            isDayCustomized={isSelectedDayCustomized}
             exerciseLogs={state.exerciseLogs}
             swappedExercises={state.swappedExercises}
             recoveryChecks={state.recoveryChecks}
@@ -232,6 +339,23 @@ export default function App() {
             onToggleRecoveryCheck={handleToggleRecoveryCheck}
             onResetDay={handleResetDay}
             onSaveSession={handleSaveSession}
+            onAddExercise={handleAddExercise}
+            onRemoveExercise={handleRemoveExercise}
+            onMoveExercise={handleMoveExercise}
+            onUpdateExercisePlan={handleUpdateExercisePlan}
+            onResetDayPlan={handleResetDayPlan}
+          />
+        )}
+
+        {activeView === 'arena' && (
+          <ArenaView
+            playerName={state.playerName}
+            initialRoomCode={initialArenaRoom}
+            arenaHistory={state.arenaHistory}
+            onChangePlayerName={(name) =>
+              setState((prev) => ({ ...prev, playerName: name }))
+            }
+            onRecordMatch={handleRecordArenaMatch}
           />
         )}
 

@@ -9,6 +9,7 @@ interface TopBarProps {
 const NAV_ITEMS: { id: ViewId; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
   { id: 'workout', label: 'Lịch tuần' },
+  { id: 'arena', label: 'Arena 1v1' },
   { id: 'journal', label: 'Nhật ký' },
   { id: 'advice', label: 'Góc góp ý' },
 ];

@@ -2,7 +2,7 @@ export type PlanMode = '5day' | '4day';
 
 export type DayId = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 
-export type ViewId = 'overview' | 'workout' | 'journal' | 'advice';
+export type ViewId = 'overview' | 'workout' | 'arena' | 'journal' | 'advice';
 
 export type MuscleGroup =
   | 'chest'
@@ -13,6 +13,8 @@ export type MuscleGroup =
   | 'core';
 
 export type DayCategory = 'strength' | 'rest' | 'active_recovery';
+
+export type DifficultyLevel = 'beginner' | 'intermediate' | 'advanced';
 
 export interface ExerciseAlternative {
   nameVi: string;
@@ -34,6 +36,11 @@ export interface Exercise {
   cue: string;
   aestheticNote: string;
   alternative: ExerciseAlternative;
+}
+
+export interface LibraryExercise extends Exercise {
+  difficulty: DifficultyLevel;
+  usesPullupBar: boolean;
 }
 
 export interface RecoveryItem {
@@ -125,6 +132,23 @@ export interface MuscleVolumeStat {
   aestheticRole: string;
 }
 
+export type ArenaMode = '60s' | '90s' | 'race30';
+export type ArenaResult = 'win' | 'loss' | 'draw' | 'solo';
+
+export interface ArenaMatchRecord {
+  id: string;
+  dateIso: string;
+  mode: ArenaMode;
+  myReps: number;
+  opponentReps: number;
+  opponentName: string;
+  result: ArenaResult;
+}
+
+export type CustomDayOverrides = Partial<
+  Record<PlanMode, Partial<Record<DayId, Exercise[]>>>
+>;
+
 export interface PersistedState {
   mode: PlanMode;
   selectedDay: DayId;
@@ -135,4 +159,7 @@ export interface PersistedState {
   completedSessions: CompletedSession[];
   bodyMetrics: BodyMetricEntry[];
   macroInput: MacroInput;
+  customSchedules: CustomDayOverrides;
+  playerName: string;
+  arenaHistory: ArenaMatchRecord[];
 }

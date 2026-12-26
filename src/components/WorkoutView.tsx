@@ -1,21 +1,27 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeftRight,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronUp,
   Pause,
+  Pencil,
   Play,
+  Plus,
   RotateCcw,
   Timer,
+  Trash2,
 } from 'lucide-react';
 import { PLAN_META, PULLUP_IMAGE_PATH, RECOVERY_IMAGE_PATH } from '../data/plans';
-import type { DayId, ExerciseLog, PlanMode, WorkoutDay } from '../types/training';
+import type { DayId, Exercise, ExerciseLog, PlanMode, WorkoutDay } from '../types/training';
 import {
   calculateDayProgress,
   formatTimerSeconds,
   getEffectiveExercise,
 } from '../utils/training';
+import { ExercisePickerModal } from './ExercisePickerModal';
 import { MediaFrame } from './MediaFrame';
 
 interface WorkoutViewProps {
@@ -23,6 +29,7 @@ interface WorkoutViewProps {
   days: WorkoutDay[];
   selectedDayId: DayId;
   todayId: DayId;
+  isDayCustomized: boolean;
   exerciseLogs: Record<string, ExerciseLog>;
   swappedExercises: Record<string, boolean>;
   recoveryChecks: Record<string, boolean>;
@@ -33,6 +40,15 @@ interface WorkoutViewProps {
   onToggleRecoveryCheck: (itemId: string) => void;
   onResetDay: (day: WorkoutDay) => void;
   onSaveSession: (day: WorkoutDay, note: string) => void;
+  onAddExercise: (dayId: DayId, exercise: Exercise) => void;
+  onRemoveExercise: (dayId: DayId, exerciseId: string) => void;
+  onMoveExercise: (dayId: DayId, exerciseId: string, direction: 'up' | 'down') => void;
+  onUpdateExercisePlan: (
+    dayId: DayId,
+    exerciseId: string,
+    patch: Partial<Pick<Exercise, 'sets' | 'reps' | 'restSeconds'>>
+  ) => void;
+  onResetDayPlan: (dayId: DayId) => void;
 }
 
 export function WorkoutView({
@@ -40,6 +56,7 @@ export function WorkoutView({
   days,
   selectedDayId,
   todayId,
+  isDayCustomized,
   exerciseLogs,
   swappedExercises,
   recoveryChecks,
@@ -50,6 +67,11 @@ export function WorkoutView({
   onToggleRecoveryCheck,
   onResetDay,
   onSaveSession,
+  onAddExercise,
+  onRemoveExercise,
+  onMoveExercise,
+  onUpdateExercisePlan,
+  onResetDayPlan,
 }: WorkoutViewProps) {
   const activeDay = days.find((d) => d.id === selectedDayId) ?? days[0];
   const progress = calculateDayProgress(activeDay, exerciseLogs, recoveryChecks);
@@ -57,6 +79,8 @@ export function WorkoutView({
   const [expandedCues, setExpandedCues] = useState<Record<string, boolean>>({});
   const [sessionNote, setSessionNote] = useState('');
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [editMode, setEditMode] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   // Built-in rest timer
   const [timerPreset, setTimerPreset] = useState(90);
@@ -102,40 +126,57 @@ export function WorkoutView({
 
   return (
     <div className="space-y-8">
-      {/* Header row with mode switcher */}
+      {/* Header row with mode switcher & edit toggle */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#171C19] tracking-tight">
             Lịch tập chi tiết
           </h1>
           <p className="mt-1 text-sm text-[#525D56]">
-            {PLAN_META[mode].subtitle}. Mọi số hiệp, rep và đánh dấu đều lưu tự động trên máy.
+            {PLAN_META[mode].subtitle}. Nhấn “Chỉnh sửa lịch” để thêm bài từ thư viện hoặc tùy
+            biến theo ý bạn.
           </p>
         </div>
 
-        <div
-          className="inline-flex items-center p-1 bg-[#E9EDE9] rounded-lg self-start md:self-auto"
-          role="group"
-          aria-label="Chế độ lịch tập"
-        >
-          {(['5day', '4day'] as PlanMode[]).map((option) => {
-            const active = mode === option;
-            return (
-              <button
-                key={option}
-                type="button"
-                onClick={() => onChangeMode(option)}
-                aria-pressed={active}
-                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-white text-[#171C19] shadow-xs'
-                    : 'text-[#525D56] hover:text-[#171C19]'
-                }`}
-              >
-                {PLAN_META[option].name}
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          <div
+            className="inline-flex items-center p-1 bg-[#E9EDE9] rounded-lg"
+            role="group"
+            aria-label="Chế độ lịch tập"
+          >
+            {(['5day', '4day'] as PlanMode[]).map((option) => {
+              const active = mode === option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => onChangeMode(option)}
+                  aria-pressed={active}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-white text-[#171C19] shadow-xs'
+                      : 'text-[#525D56] hover:text-[#171C19]'
+                  }`}
+                >
+                  {PLAN_META[option].name}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setEditMode((v) => !v)}
+            aria-pressed={editMode}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              editMode
+                ? 'bg-[#1E563B] text-white border-[#1E563B]'
+                : 'bg-white text-[#171C19] border-[#DFE4DF] hover:bg-[#EFF2EF]'
+            }`}
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            {editMode ? 'Xong chỉnh sửa' : 'Chỉnh sửa lịch'}
+          </button>
         </div>
       </div>
 
@@ -204,16 +245,48 @@ export function WorkoutView({
         <div className="lg:col-span-8 space-y-6">
           {/* Day intro header */}
           <div className="pb-5 border-b border-[#DFE4DF] space-y-2">
-            <p className="text-xs font-medium text-[#6D7871]">
-              {activeDay.label} · {activeDay.intensityLabel}
-              {activeDay.estimatedMinutes > 0 && ` · ~${activeDay.estimatedMinutes} phút`}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs font-medium text-[#6D7871]">
+                {activeDay.label} · {activeDay.intensityLabel}
+                {activeDay.estimatedMinutes > 0 && ` · ~${activeDay.estimatedMinutes} phút`}
+                {isDayCustomized && ' · Đã tùy chỉnh'}
+              </p>
+
+              {(editMode || isDayCustomized) && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(true)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#1E563B] hover:bg-[#17432E] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Thêm bài từ thư viện
+                  </button>
+                  {isDayCustomized && (
+                    <button
+                      type="button"
+                      onClick={() => onResetDayPlan(activeDay.id)}
+                      className="px-2.5 py-1.5 text-xs font-medium text-[#525D56] hover:text-[#171C19] rounded-lg hover:bg-[#EFF2EF] transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Khôi phục gốc
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[#171C19]">
               {activeDay.title}
             </h2>
             <p className="text-sm text-[#525D56] leading-relaxed max-w-[65ch]">
               {activeDay.focusSummary}
             </p>
+            {editMode && activeDay.id === 'thu' && (
+              <p className="text-xs text-[#8F6327]">
+                Gợi ý: Thứ 5 nên ưu tiên nghỉ hồi phục, nhưng bạn vẫn có thể thêm bài giãn cơ
+                hoặc bài nhẹ từ thư viện nếu muốn.
+              </p>
+            )}
             <div className="pt-2 flex items-center gap-3">
               <div className="h-1.5 flex-1 max-w-xs bg-[#E6EBE6] rounded-full overflow-hidden">
                 <div
@@ -245,26 +318,49 @@ export function WorkoutView({
                   <article
                     key={ex.id}
                     className={`p-5 transition-colors ${
-                      log.completed ? 'bg-[#F4F8F5]' : 'bg-white'
+                      log.completed && !editMode ? 'bg-[#F4F8F5]' : 'bg-white'
                     }`}
                   >
                     <div className="flex items-start gap-4">
-                      <button
-                        type="button"
-                        role="checkbox"
-                        aria-checked={log.completed}
-                        aria-label={`Đánh dấu hoàn thành bài ${effective.nameVi}`}
-                        onClick={() =>
-                          onUpdateExerciseLog(ex.id, { completed: !log.completed })
-                        }
-                        className={`mt-0.5 w-6 h-6 rounded-md border flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E563B] focus-visible:ring-offset-1 ${
-                          log.completed
-                            ? 'bg-[#1E563B] border-[#1E563B] text-white'
-                            : 'border-[#BCC5BE] bg-white hover:border-[#1E563B]'
-                        }`}
-                      >
-                        {log.completed && <Check className="w-4 h-4" strokeWidth={2.5} />}
-                      </button>
+                      {!editMode ? (
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={log.completed}
+                          aria-label={`Đánh dấu hoàn thành bài ${effective.nameVi}`}
+                          onClick={() =>
+                            onUpdateExerciseLog(ex.id, { completed: !log.completed })
+                          }
+                          className={`mt-0.5 w-6 h-6 rounded-md border flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E563B] focus-visible:ring-offset-1 ${
+                            log.completed
+                              ? 'bg-[#1E563B] border-[#1E563B] text-white'
+                              : 'border-[#BCC5BE] bg-white hover:border-[#1E563B]'
+                          }`}
+                        >
+                          {log.completed && <Check className="w-4 h-4" strokeWidth={2.5} />}
+                        </button>
+                      ) : (
+                        <div className="flex flex-col gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            aria-label={`Đưa bài ${effective.nameVi} lên trên`}
+                            onClick={() => onMoveExercise(activeDay.id, ex.id, 'up')}
+                            className="p-1 rounded border border-[#DFE4DF] text-[#525D56] hover:text-[#171C19] disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === activeDay.exercises.length - 1}
+                            aria-label={`Đưa bài ${effective.nameVi} xuống dưới`}
+                            onClick={() => onMoveExercise(activeDay.id, ex.id, 'down')}
+                            className="p-1 rounded border border-[#DFE4DF] text-[#525D56] hover:text-[#171C19] disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
 
                       <div className="flex-1 min-w-0 space-y-3">
                         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
@@ -275,7 +371,7 @@ export function WorkoutView({
                             </p>
                             <h3
                               className={`mt-0.5 text-base font-semibold leading-snug ${
-                                log.completed
+                                log.completed && !editMode
                                   ? 'text-[#525D56] line-through decoration-[#1E563B]/40'
                                   : 'text-[#171C19]'
                               }`}
@@ -285,84 +381,149 @@ export function WorkoutView({
                             <p className="text-xs text-[#6D7871]">{effective.nameEn}</p>
                           </div>
 
-                          <div className="font-mono text-xs text-[#171C19] tabular-nums shrink-0 sm:text-right space-y-0.5">
-                            <p className="font-semibold">
-                              {ex.sets} hiệp × {ex.reps}
-                            </p>
-                            <p className="text-[#6D7871]">
-                              Nghỉ {ex.restSeconds}s · Nhịp {ex.tempo}
-                            </p>
+                          {!editMode ? (
+                            <div className="font-mono text-xs text-[#171C19] tabular-nums shrink-0 sm:text-right space-y-0.5">
+                              <p className="font-semibold">
+                                {ex.sets} hiệp × {ex.reps}
+                              </p>
+                              <p className="text-[#6D7871]">
+                                Nghỉ {ex.restSeconds}s · Nhịp {ex.tempo}
+                              </p>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Xóa bài ${effective.nameVi}`}
+                              onClick={() => onRemoveExercise(activeDay.id, ex.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#B91C1C] hover:bg-[#FEE2E2]/50 rounded-md transition-colors self-start shrink-0 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa
+                            </button>
+                          )}
+                        </div>
+
+                        {editMode ? (
+                          <div className="flex flex-wrap items-center gap-3 pt-1">
+                            <label className="inline-flex items-center gap-1.5 text-xs text-[#525D56]">
+                              <span>Hiệp</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={12}
+                                value={ex.sets}
+                                aria-label={`Số hiệp kế hoạch cho ${ex.nameVi}`}
+                                onChange={(e) =>
+                                  onUpdateExercisePlan(activeDay.id, ex.id, {
+                                    sets: Number(e.target.value) || 1,
+                                  })
+                                }
+                                className="w-14 px-2 py-1 font-mono text-xs text-[#171C19] bg-[#F6F7F6] border border-[#D4DBD5] rounded-md tabular-nums"
+                              />
+                            </label>
+
+                            <label className="inline-flex items-center gap-1.5 text-xs text-[#525D56]">
+                              <span>Rep / Giây</span>
+                              <input
+                                type="text"
+                                value={ex.reps}
+                                aria-label={`Rep kế hoạch cho ${ex.nameVi}`}
+                                onChange={(e) =>
+                                  onUpdateExercisePlan(activeDay.id, ex.id, {
+                                    reps: e.target.value,
+                                  })
+                                }
+                                className="w-24 px-2 py-1 font-mono text-xs text-[#171C19] bg-[#F6F7F6] border border-[#D4DBD5] rounded-md tabular-nums"
+                              />
+                            </label>
+
+                            <label className="inline-flex items-center gap-1.5 text-xs text-[#525D56]">
+                              <span>Nghỉ (s)</span>
+                              <input
+                                type="number"
+                                min={15}
+                                max={300}
+                                step={15}
+                                value={ex.restSeconds}
+                                aria-label={`Thời gian nghỉ cho ${ex.nameVi}`}
+                                onChange={(e) =>
+                                  onUpdateExercisePlan(activeDay.id, ex.id, {
+                                    restSeconds: Number(e.target.value) || 60,
+                                  })
+                                }
+                                className="w-16 px-2 py-1 font-mono text-xs text-[#171C19] bg-[#F6F7F6] border border-[#D4DBD5] rounded-md tabular-nums"
+                              />
+                            </label>
                           </div>
-                        </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-3 pt-1">
+                            <label className="inline-flex items-center gap-1.5 text-xs text-[#525D56]">
+                              <span>Hiệp xong</span>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                step="1"
+                                min="0"
+                                max="15"
+                                placeholder={`/${ex.sets}`}
+                                aria-label={`Số hiệp hoàn thành cho ${effective.nameVi}`}
+                                value={log.setsDone ?? ''}
+                                onChange={(e) =>
+                                  onUpdateExerciseLog(ex.id, { setsDone: e.target.value })
+                                }
+                                className="w-14 px-2 py-1 font-mono text-xs text-[#171C19] bg-[#F6F7F6] border border-[#D4DBD5] rounded-md tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1E563B]/30 focus:border-[#1E563B]"
+                              />
+                            </label>
 
-                        {/* Inline logging inputs + practical actions */}
-                        <div className="flex flex-wrap items-center gap-3 pt-1">
-                          <label className="inline-flex items-center gap-1.5 text-xs text-[#525D56]">
-                            <span>Hiệp xong</span>
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              step="1"
-                              min="0"
-                              max="15"
-                              placeholder={`/${ex.sets}`}
-                              aria-label={`Số hiệp hoàn thành cho ${effective.nameVi}`}
-                              value={log.setsDone ?? ''}
-                              onChange={(e) =>
-                                onUpdateExerciseLog(ex.id, { setsDone: e.target.value })
-                              }
-                              className="w-14 px-2 py-1 font-mono text-xs text-[#171C19] bg-[#F6F7F6] border border-[#D4DBD5] rounded-md tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1E563B]/30 focus:border-[#1E563B]"
-                            />
-                          </label>
+                            <label className="inline-flex items-center gap-1.5 text-xs text-[#525D56]">
+                              <span>Rep / Giây</span>
+                              <input
+                                type="text"
+                                placeholder="—"
+                                aria-label={`Số rep hoặc giây thực hiện cho ${effective.nameVi}`}
+                                value={log.repsDone}
+                                onChange={(e) =>
+                                  onUpdateExerciseLog(ex.id, { repsDone: e.target.value })
+                                }
+                                className="w-20 px-2 py-1 font-mono text-xs text-[#171C19] bg-[#F6F7F6] border border-[#D4DBD5] rounded-md tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1E563B]/30 focus:border-[#1E563B]"
+                              />
+                            </label>
 
-                          <label className="inline-flex items-center gap-1.5 text-xs text-[#525D56]">
-                            <span>Rep / Giây</span>
-                            <input
-                              type="text"
-                              placeholder="—"
-                              aria-label={`Số rep hoặc giây thực hiện cho ${effective.nameVi}`}
-                              value={log.repsDone}
-                              onChange={(e) =>
-                                onUpdateExerciseLog(ex.id, { repsDone: e.target.value })
-                              }
-                              className="w-20 px-2 py-1 font-mono text-xs text-[#171C19] bg-[#F6F7F6] border border-[#D4DBD5] rounded-md tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1E563B]/30 focus:border-[#1E563B]"
-                            />
-                          </label>
+                            <button
+                              type="button"
+                              onClick={() => startTimerForRest(ex.restSeconds)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#1E563B] hover:bg-[#E9F1EC] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Timer className="w-3.5 h-3.5" />
+                              Đếm nghỉ {ex.restSeconds}s
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={() => startTimerForRest(ex.restSeconds)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#1E563B] hover:bg-[#E9F1EC] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <Timer className="w-3.5 h-3.5" />
-                            Đếm nghỉ {ex.restSeconds}s
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => onToggleSwapExercise(ex.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#525D56] hover:text-[#171C19] hover:bg-[#EFF2EF] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <ArrowLeftRight className="w-3.5 h-3.5" />
+                              {effective.isSwapped ? 'Về bài chính' : 'Đổi bài'}
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={() => onToggleSwapExercise(ex.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#525D56] hover:text-[#171C19] hover:bg-[#EFF2EF] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <ArrowLeftRight className="w-3.5 h-3.5" />
-                            {effective.isSwapped ? 'Về bài chính' : 'Đổi bài'}
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleCue(ex.id)}
+                              aria-expanded={isExpanded}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#525D56] hover:text-[#171C19] hover:bg-[#EFF2EF] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              Kỹ thuật
+                              {isExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        )}
 
-                          <button
-                            type="button"
-                            onClick={() => toggleCue(ex.id)}
-                            aria-expanded={isExpanded}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#525D56] hover:text-[#171C19] hover:bg-[#EFF2EF] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            Kỹ thuật
-                            {isExpanded ? (
-                              <ChevronUp className="w-3.5 h-3.5" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-
-                        {isExpanded && (
+                        {isExpanded && !editMode && (
                           <div className="pt-3 mt-1 border-t border-[#E8ECE8] space-y-1.5 text-xs leading-relaxed text-[#525D56]">
                             <p>
                               <strong className="text-[#171C19] font-medium">Cách thực hiện:</strong>{' '}
@@ -379,6 +540,19 @@ export function WorkoutView({
                   </article>
                 );
               })}
+
+              {editMode && (
+                <div className="p-4 bg-[#FAFBF9]">
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(true)}
+                    className="w-full py-2.5 text-xs font-medium text-[#1E563B] hover:bg-[#E9F1EC] rounded-lg border border-dashed border-[#B7CBBF] transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Thêm bài tập mới vào {activeDay.label}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -565,6 +739,13 @@ export function WorkoutView({
           </div>
         </aside>
       </div>
+
+      <ExercisePickerModal
+        open={pickerOpen}
+        targetDayLabel={activeDay.label}
+        onClose={() => setPickerOpen(false)}
+        onAddExercise={(ex) => onAddExercise(activeDay.id, ex)}
+      />
     </div>
   );
 }

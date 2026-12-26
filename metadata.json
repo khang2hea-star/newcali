@@ -1,6 +1,6 @@
 {
   "name": "Cân Đối",
   "description": "Kế hoạch rèn luyện thẩm mỹ mức vừa phải với lịch nghỉ hồi phục Thứ 5, giúp cơ nét, khỏe và cân đối.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,5 +1,6 @@
 import { MUSCLE_META, PLAN_4_DAY, PLAN_5_DAY } from '../data/plans';
 import type {
+  CustomDayOverrides,
   DayId,
   Exercise,
   ExerciseLog,
@@ -25,6 +26,173 @@ export const DEFAULT_MACRO_INPUT: MacroInput = {
 
 export function getScheduleForMode(mode: PlanMode): WorkoutDay[] {
   return mode === '4day' ? PLAN_4_DAY : PLAN_5_DAY;
+}
+
+export function getEffectiveSchedule(
+  mode: PlanMode,
+  customSchedules: CustomDayOverrides
+): WorkoutDay[] {
+  const base = getScheduleForMode(mode);
+  const overrides = customSchedules[mode];
+  if (!overrides) return base;
+
+  return base.map((day) => {
+    const customExercises = overrides[day.id];
+    if (!customExercises) return day;
+
+    const category =
+      customExercises.length > 0
+        ? 'strength'
+        : day.id === 'thu'
+        ? 'rest'
+        : day.category === 'strength'
+        ? 'rest'
+        : day.category;
+
+    const estimatedMinutes =
+      customExercises.length > 0
+        ? Math.max(15, customExercises.length * 8 + 5)
+        : day.estimatedMinutes;
+
+    return {
+      ...day,
+      category,
+      estimatedMinutes,
+      exercises: customExercises,
+    };
+  });
+}
+
+export function cloneDayExercises(day: WorkoutDay): Exercise[] {
+  return day.exercises.map((ex) => ({
+    ...ex,
+    secondaryMuscles: [...ex.secondaryMuscles],
+    alternative: { ...ex.alternative },
+  }));
+}
+
+export function addExerciseToSchedule(
+  customSchedules: CustomDayOverrides,
+  mode: PlanMode,
+  dayId: DayId,
+  newExercise: Exercise
+): CustomDayOverrides {
+  const effective = getEffectiveSchedule(mode, customSchedules);
+  const day = effective.find((d) => d.id === dayId);
+  if (!day) return customSchedules;
+
+  const instance: Exercise = {
+    ...newExercise,
+    id: `custom-${dayId}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    secondaryMuscles: [...newExercise.secondaryMuscles],
+    alternative: { ...newExercise.alternative },
+  };
+
+  return {
+    ...customSchedules,
+    [mode]: {
+      ...(customSchedules[mode] ?? {}),
+      [dayId]: [...cloneDayExercises(day), instance],
+    },
+  };
+}
+
+export function removeExerciseFromSchedule(
+  customSchedules: CustomDayOverrides,
+  mode: PlanMode,
+  dayId: DayId,
+  exerciseId: string
+): CustomDayOverrides {
+  const effective = getEffectiveSchedule(mode, customSchedules);
+  const day = effective.find((d) => d.id === dayId);
+  if (!day) return customSchedules;
+
+  return {
+    ...customSchedules,
+    [mode]: {
+      ...(customSchedules[mode] ?? {}),
+      [dayId]: cloneDayExercises(day).filter((ex) => ex.id !== exerciseId),
+    },
+  };
+}
+
+export function moveExerciseInSchedule(
+  customSchedules: CustomDayOverrides,
+  mode: PlanMode,
+  dayId: DayId,
+  exerciseId: string,
+  direction: 'up' | 'down'
+): CustomDayOverrides {
+  const effective = getEffectiveSchedule(mode, customSchedules);
+  const day = effective.find((d) => d.id === dayId);
+  if (!day) return customSchedules;
+
+  const list = cloneDayExercises(day);
+  const index = list.findIndex((ex) => ex.id === exerciseId);
+  if (index === -1) return customSchedules;
+
+  const target = direction === 'up' ? index - 1 : index + 1;
+  if (target < 0 || target >= list.length) return customSchedules;
+
+  const [item] = list.splice(index, 1);
+  list.splice(target, 0, item);
+
+  return {
+    ...customSchedules,
+    [mode]: {
+      ...(customSchedules[mode] ?? {}),
+      [dayId]: list,
+    },
+  };
+}
+
+export function updateExerciseInSchedule(
+  customSchedules: CustomDayOverrides,
+  mode: PlanMode,
+  dayId: DayId,
+  exerciseId: string,
+  patch: Partial<Pick<Exercise, 'sets' | 'reps' | 'restSeconds' | 'nameVi'>>
+): CustomDayOverrides {
+  const effective = getEffectiveSchedule(mode, customSchedules);
+  const day = effective.find((d) => d.id === dayId);
+  if (!day) return customSchedules;
+
+  const next = cloneDayExercises(day).map((ex) => {
+    if (ex.id !== exerciseId) return ex;
+    return {
+      ...ex,
+      ...patch,
+      sets:
+        patch.sets !== undefined
+          ? clampNumber(Math.round(patch.sets), 1, 12)
+          : ex.sets,
+      restSeconds:
+        patch.restSeconds !== undefined
+          ? clampNumber(Math.round(patch.restSeconds), 15, 300)
+          : ex.restSeconds,
+    };
+  });
+
+  return {
+    ...customSchedules,
+    [mode]: {
+      ...(customSchedules[mode] ?? {}),
+      [dayId]: next,
+    },
+  };
+}
+
+export function resetDayToDefault(
+  customSchedules: CustomDayOverrides,
+  mode: PlanMode,
+  dayId: DayId
+): CustomDayOverrides {
+  const modeOverrides = { ...(customSchedules[mode] ?? {}) };
+  delete modeOverrides[dayId];
+  return {
+    ...customSchedules,
+    [mode]: modeOverrides,
+  };
 }
 
 export function getDayById(mode: PlanMode, dayId: DayId): WorkoutDay {
@@ -215,6 +383,9 @@ export function getInitialState(): PersistedState {
     completedSessions: [],
     bodyMetrics: [],
     macroInput: { ...DEFAULT_MACRO_INPUT },
+    customSchedules: {},
+    playerName: '',
+    arenaHistory: [],
   };
 }
 
@@ -272,6 +443,13 @@ export function hydrateState(raw: string | null): PersistedState {
               ),
             }
           : { ...DEFAULT_MACRO_INPUT },
+      customSchedules:
+        parsed.customSchedules && typeof parsed.customSchedules === 'object'
+          ? parsed.customSchedules
+          : {},
+      playerName:
+        typeof parsed.playerName === 'string' ? parsed.playerName.slice(0, 32) : '',
+      arenaHistory: Array.isArray(parsed.arenaHistory) ? parsed.arenaHistory : [],
     };
   } catch {
     return fallback;
